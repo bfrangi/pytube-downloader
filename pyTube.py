@@ -45,6 +45,9 @@ class YTDownload:
             return
 
         stream = yt.streams.get_highest_resolution()
+        if stream is None:
+            # The default client doesn't always offer progressive streams
+            stream = YouTube(url, client='MWEB').streams.get_highest_resolution()
         ext = stream.mime_type.split("/")[-1]
         self.download_stream(stream, f"{filename}.{ext}")
         print(
