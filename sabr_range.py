@@ -92,13 +92,22 @@ class ClipServerAbrStream(ServerAbrStream):
             client_abr_state['playerTimeMs'] = max(player_time, client_abr_state['playerTimeMs'] + 1000)
 
 
-def get_highest_resolution_video(yt):
+def get_highest_resolution_video(yt, url=None):
     # Prefer H.264 (avc1) among streams of the same resolution and fps
-    streams = [s for s in yt.streams.filter(only_video=True) if s.is_sabr and s.resolution]
-    if not streams:
-        return None
-    return max(streams, key=lambda s: (int(s.resolution[:-1]), s.fps or 0,
-                                       (s.video_codec or '').startswith('avc1')))
+    from pytubefix import YouTube
+    candidates = [yt]
+    if url is not None:
+        try:
+            candidates.insert(0, YouTube(url, client='MWEB'))
+        except Exception:
+            pass
+    for candidate in candidates:
+        streams = [s for s in candidate.streams.filter(only_video=True, file_extension='mp4')
+                   if s.is_sabr and s.resolution]
+        if streams:
+            return max(streams, key=lambda s: (int(s.resolution[:-1]), getattr(s, 'fps', 0) or 0,
+                                               (s.video_codec or '').startswith('avc1')))
+    return None
 
 
 def download_block(url, itag, start, end, folder, name):
@@ -119,6 +128,9 @@ def download_block(url, itag, start, end, folder, name):
 
         try:
             stream = YouTube(url, client=CLIENTS[attempt % len(CLIENTS)]).streams.get_by_itag(itag)
+            if stream is None:
+                error = f"itag {itag} is not available"
+                continue
             ClipServerAbrStream(stream=stream, write_chunk=None, monostate=stream._monostate,
                                 start_ms=int(max(0, start - LEAD_SECONDS) * 1000),
                                 end_ms=int(end * 1000), open_file=open_file).start()
@@ -137,7 +149,7 @@ def download_block(url, itag, start, end, folder, name):
 def keyframe_before(path, time):
     import subprocess
     out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
-                          '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', path],
+                          '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'csv=p=0', path],
                          check=True, capture_output=True, text=True).stdout
     keyframes = [float(t) for t in out.split() if t.replace('.', '', 1).isdigit()]
     return max([t for t in keyframes if t <= time + 0.001], default=time)
@@ -177,6 +189,8 @@ def download_range(url, itag, start, end, out_path):
         videos = open(os.path.join(folder, 'videos.txt'), 'w')
         audios = open(os.path.join(folder, 'audios.txt'), 'w')
         for i, (video, audio) in enumerate(blocks):
+            if cuts[i] >= cuts[i + 1]:
+                continue
             ffmpeg('-ss', f"{cuts[i]}", '-to', f"{cuts[i + 1]}", '-i', video,
                    '-map', '0:v:0', '-c', 'copy', f"{video}.mp4")
             # The audio has no index to seek in, so cut it after decoding

@@ -140,7 +140,7 @@ class YTDownload:
 
     def download_clip_sabr(self, url, yt, clip_name, start, end):
         import sabr_range
-        stream = sabr_range.get_highest_resolution_video(yt)
+        stream = sabr_range.get_highest_resolution_video(yt, url=url)
         if stream is None:
             return False
         out_path = f"{self.output_path}/{clip_name}.mp4"
